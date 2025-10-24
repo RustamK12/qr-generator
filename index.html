@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Генератор QR — WhatsApp + Логотип Vend.ru</title>
+  <style>
+    :root { --bg:#0b0b0c; --fg:#f5f7fb; --card:#141519; --muted:#9aa3b2; --accent:#4ade80; }
+    html,body{height:100%}
+    body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial;
+         background:var(--bg);color:var(--fg);display:flex;align-items:center;justify-content:center}
+    .wrap{width:min(1100px,96vw);margin:4vmin auto;display:grid;grid-template-columns:1.2fr 1fr;gap:24px}
+    @media (max-width:980px){.wrap{grid-template-columns:1fr}}
+    .card{background:var(--card);border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:22px}
+    h1{font-size:26px;margin:0 0 12px}
+    label{display:block;margin:12px 0 6px;color:var(--muted);font-size:14px}
+    input,textarea,select,button{width:100%;padding:12px 14px;border-radius:12px;border:1px solid #23242a;
+      background:#0e0f12;color:var(--fg);font-size:16px}
+    textarea{min-height:92px;resize:vertical}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .hint{font-size:13px;color:var(--muted);margin-top:6px}
+    .btn{background:var(--accent);color:#072b12;border:none;font-weight:700;cursor:pointer}
+    .btn:disabled{opacity:.55;cursor:wait}
+    .qr-area{display:flex;flex-direction:column;align-items:center;gap:14px}
+    .qr-box{background:#fff;border-radius:16px;padding:16px;display:inline-block}
+    canvas{display:block}
+    .actions{display:flex;gap:10px}
+    .badge{display:inline-block;padding:4px 8px;border-radius:999px;background:#0e1217;color:var(--muted);font-size:12px}
+    #outLink{word-wrap:break-word;word-break:break-all;max-width:100%;overflow-wrap:break-word}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Генератор QR для WhatsApp</h1>
+      <div class="row">
+        <div>
+          <label>Телефон (междунар., можно с +)</label>
+          <input id="phone" placeholder="+7..." value="" />
+        </div>
+        <div>
+          <label>Размер пиксел (box size)</label>
+          <input id="box" type="number" min="6" max="24" value="12" />
+        </div>
+      </div>
+      <label>Текст сообщения</label>
+      <textarea id="text" placeholder="Введите текст сообщения..."></textarea>
+      <div class="row">
+        <div>
+          <label>Цвет кода</label>
+          <input id="fill" type="color" value="#000000" />
+        </div>
+        <div>
+          <label>Цвет фона</label>
+          <input id="back" type="color" value="#ffffff" />
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Логотип (PNG/SVG). Необязательно</label>
+          <input id="logo" type="file" accept="image/*" />
+          <div class="hint">Рекомендуется PNG с прозрачным фоном.</div>
+        </div>
+        <div>
+          <label>Размер логотипа</label>
+          <select id="logoScale">
+            <option value="0.18">Малый (18%)</option>
+            <option value="0.22" selected>Средний (22%)</option>
+            <option value="0.26">Крупный (26%)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Белая рамка (модули)</label>
+          <input id="border" type="number" min="1" max="8" value="4" />
+        </div>
+        <div>
+          <label>Прямой URL (необязательно, если нужен не WhatsApp)</label>
+          <input id="url" placeholder="https://vend.ru" />
+        </div>
+      </div>
+      <div class="hint">Если указан URL — он будет использован вместо WhatsApp-ссылки. Иначе соберём ссылку <span class="badge">wa.me</span>.</div>
+      <br/>
+      <div class="actions">
+        <button id="make" class="btn">Сгенерировать</button>
+        <button id="savePNG">Скачать PNG</button>
+        <button id="saveSVG">Скачать SVG</button>
+        <button id="copyLink">Копировать ссылку</button>
+      </div>
+    </div>
+
+    <div class="card qr-area">
+      <div class="qr-box"><canvas id="qrCanvas" width="1024" height="1024"></canvas></div>
+      <div id="outLink" class="hint"></div>
+    </div>
+  </div>
+
+  <!-- QR Code Library from CDN (qrcodejs) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <script>
+    const $ = (id)=>document.getElementById(id);
+
+    function buildWaUrl(phone, text){
+      const digits = (phone||'').replace(/\D+/g, '');
+      const enc = encodeURIComponent(text||'');
+      return `https://wa.me/${digits}?text=${enc}`;
+    }
+
+    async function readImage(file){
+      return new Promise((res,rej)=>{
+        const img = new Image();
+        img.onload=()=>res(img);
+        img.onerror=rej;
+        img.src = URL.createObjectURL(file);
+      });
+    }
+
+    async function make(){
+      $('make').disabled=true;
+      try{
+        const url = $('url').value.trim();
+        const phone = $('phone').value.trim();
+        const text = $('text').value.trim();
+        const data = url? url : buildWaUrl(phone, text);
+
+        console.log('Генерация QR для:', data);
+
+        // Clear canvas
+        const canvas = $('qrCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = canvas.height = 1024;
+        
+        const fillColor = $('fill').value;
+        const backColor = $('back').value;
+        const border = parseInt($('border').value || '4', 10);
+
+        // Fill background
+        ctx.fillStyle = backColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Create temporary div for QRCode library
+        const tempDiv = document.createElement('div');
+        tempDiv.style.display = 'none';
+        document.body.appendChild(tempDiv);
+
+        // Generate QR using library
+        const qrcode = new QRCode(tempDiv, {
+          text: data,
+          width: 512,
+          height: 512,
+          colorDark: fillColor,
+          colorLight: backColor,
+          correctLevel: QRCode.CorrectLevel.L
+        });
+
+        // Wait for QR to generate
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        // Get the generated image
+        const qrImg = tempDiv.querySelector('img');
+        if(qrImg && qrImg.complete){
+          // Calculate size with border
+          const qrSize = 512;
+          const totalSize = qrSize + (border * 30); // Approximate border
+          const scale = Math.min(canvas.width / totalSize, canvas.height / totalSize);
+          const scaledSize = qrSize * scale;
+          const offsetX = (canvas.width - scaledSize) / 2;
+          const offsetY = (canvas.height - scaledSize) / 2;
+
+          // Draw QR code
+          ctx.drawImage(qrImg, offsetX, offsetY, scaledSize, scaledSize);
+
+          // Add logo if provided
+          const file = $('logo').files[0];
+          if(file){
+            const img = await readImage(file);
+            const s = parseFloat($('logoScale').value||'0.22');
+            const logoW = Math.floor(scaledSize * s);
+            const ratio = logoW / img.width;
+            const logoH = Math.floor(img.height * ratio);
+            const cx = (canvas.width - logoW) / 2;
+            const cy = (canvas.height - logoH) / 2;
+            
+            // White rounded background behind logo
+            const pad = Math.max(4, Math.floor(logoW/18));
+            const bgW = logoW + pad*2, bgH = logoH + pad*2;
+            const r = 12;
+            const bgx = cx - pad, bgy = cy - pad;
+            
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.moveTo(bgx+r,bgy);
+            ctx.arcTo(bgx+bgW,bgy,bgx+bgW,bgy+bgH,r);
+            ctx.arcTo(bgx+bgW,bgy+bgH,bgx,bgy+bgH,r);
+            ctx.arcTo(bgx,bgy+bgH,bgx,bgy,r);
+            ctx.arcTo(bgx,bgy,bgx+bgW,bgy,r);
+            ctx.closePath();
+            ctx.fill();
+            
+            ctx.drawImage(img, cx, cy, logoW, logoH);
+          }
+
+          $('outLink').innerHTML = `🔗 <b>Ссылка:</b> <code>${data}</code>`;
+          console.log('✓ QR код успешно создан!');
+        } else {
+          throw new Error('Не удалось создать QR-код');
+        }
+
+        // Cleanup
+        document.body.removeChild(tempDiv);
+
+      } catch(e) {
+        console.error('Ошибка:', e);
+        alert('Ошибка при генерации QR-кода: ' + e.message);
+      } finally{ 
+        $('make').disabled=false; 
+      }
+    }
+
+    function save(type){
+      const cvs = $('qrCanvas');
+      if(type==='png'){
+        const a=document.createElement('a');
+        a.download='qr.png';
+        a.href=cvs.toDataURL('image/png');
+        a.click();
+      } else if(type==='svg'){
+        const png = cvs.toDataURL('image/png');
+        const w=cvs.width,h=cvs.height;
+        const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><image href="${png}" width="${w}" height="${h}"/></svg>`;
+        const blob = new Blob([svg],{type:'image/svg+xml'});
+        const url = URL.createObjectURL(blob);
+        const a=document.createElement('a');
+        a.download='qr.svg'; a.href=url; a.click();
+        setTimeout(()=>URL.revokeObjectURL(url), 1000);
+      }
+    }
+
+    function copyLink(){
+      const linkText = $('outLink').textContent.replace(/^.*Ссылка:\s*/,'').trim();
+      navigator.clipboard.writeText(linkText).then(()=>{
+        alert('Ссылка скопирована!');
+      }).catch(()=>{
+        const t = document.createElement('textarea');
+        t.value = linkText;
+        document.body.appendChild(t);
+        t.select();
+        document.execCommand('copy');
+        t.remove();
+        alert('Ссылка скопирована!');
+      });
+    }
+
+    $('make').addEventListener('click', make);
+    $('savePNG').addEventListener('click', ()=>save('png'));
+    $('saveSVG').addEventListener('click', ()=>save('svg'));
+    $('copyLink').addEventListener('click', copyLink);
+
+    // Don't auto-generate on load since there's no default data
+  </script>
+</body>
+</html>
